@@ -20,6 +20,7 @@ Exit code: 0 if the files match, 1 if there are differences.
 
 import argparse
 import difflib
+import html
 import os
 import re
 import sys
@@ -210,32 +211,45 @@ def align(A: list[Subtitle], B: list[Subtitle]) -> list[Pair]:
 
 
 class Style:
-    def __init__(self, color: bool):
-        self.color = color
+    """Renders highlights as ANSI colors, plain-text markers, or HTML spans.
 
-    def _wrap(self, code: str, s: str, plain: str = "{}") -> str:
-        return f"\033[{code}m{s}\033[0m" if self.color else plain.format(s)
+    In "html" mode every piece of subtitle text must go through either a
+    highlight method or text(), so that it gets escaped.
+    """
+
+    def __init__(self, mode: str):  # "ansi" | "plain" | "html"
+        self.mode = mode
+
+    def text(self, s: str) -> str:
+        return html.escape(s) if self.mode == "html" else s
+
+    def _wrap(self, name: str, code: str, s: str, plain: str = "{}") -> str:
+        if self.mode == "ansi":
+            return f"\033[{code}m{s}\033[0m"
+        if self.mode == "html":
+            return f'<span class="{name}">{html.escape(s)}</span>'
+        return plain.format(s)
 
     def removed(self, s: str) -> str:
-        return self._wrap("9;31", s, "[-{}-]")
+        return self._wrap("removed", "9;31", s, "[-{}-]")
 
     def added(self, s: str) -> str:
-        return self._wrap("32", s, "{{+{}+}}")
+        return self._wrap("added", "32", s, "{{+{}+}}")
 
     def head(self, s: str) -> str:
-        return self._wrap("1;36", s)
+        return self._wrap("head", "1;36", s)
 
     def dim(self, s: str) -> str:
-        return self._wrap("2", s)
+        return self._wrap("dim", "2", s)
 
     def red(self, s: str) -> str:
-        return self._wrap("31", s)
+        return self._wrap("red", "31", s)
 
     def green(self, s: str) -> str:
-        return self._wrap("32", s)
+        return self._wrap("green", "32", s)
 
     def yellow(self, s: str) -> str:
-        return self._wrap("33", s)
+        return self._wrap("yellow", "33", s)
 
 
 def word_diff(old: str, new: str, st: Style) -> str:
@@ -243,7 +257,7 @@ def word_diff(old: str, new: str, st: Style) -> str:
     parts = []
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
         if op == "equal":
-            parts.append(" ".join(a[i1:i2]))
+            parts.append(st.text(" ".join(a[i1:i2])))
             continue
         if i2 > i1:
             parts.append(st.removed(" ".join(a[i1:i2])))
@@ -274,12 +288,10 @@ def text_change(a: list[Subtitle], b: list[Subtitle], st: Style) -> str | None:
     if len(a) != len(b) or raw_a == raw_b:
         return None  # split/merge with same words, or truly identical
     if " ".join(raw_a.split()) == " ".join(raw_b.split()):
-        return st.yellow("line breaks / spacing only") + st.dim(
-            f"   {one_line(raw_a)!r} -> {one_line(raw_b)!r}"
-        )
-    return st.yellow("formatting tags only") + st.dim(
-        f"   {one_line(raw_a)!r} -> {one_line(raw_b)!r}"
-    )
+        label = "line breaks / spacing only"
+    else:
+        label = "formatting tags only"
+    return st.yellow(label) + st.dim(f"   {one_line(raw_a)!r} -> {one_line(raw_b)!r}")
 
 
 def timing_change(a: list[Subtitle], b: list[Subtitle], tolerance: int) -> str | None:
@@ -293,17 +305,21 @@ def timing_change(a: list[Subtitle], b: list[Subtitle], tolerance: int) -> str |
     return ", ".join(parts) or None
 
 
-def report(pairs: list[Pair], tolerance: int, show_all: bool, st: Style) -> dict[str, int]:
+def render(
+    pairs: list[Pair], tolerance: int, show_all: bool, st: Style
+) -> tuple[list[str], dict[str, int]]:
+    """Turn aligned pairs into report lines, plus a count of each kind."""
     counts = {k: 0 for k in ("identical", "changed", "split", "merge", "removed", "added")}
+    out: list[str] = []
 
     for p in pairs:
         if p.kind == "removed":
             counts["removed"] += 1
-            print(st.red(f"- REMOVED  {sub_line(p.a[0])}"))
+            out.append(st.red(f"- REMOVED  {sub_line(p.a[0])}"))
             continue
         if p.kind == "added":
             counts["added"] += 1
-            print(st.green(f"+ ADDED    {sub_line(p.b[0])}"))
+            out.append(st.green(f"+ ADDED    {sub_line(p.b[0])}"))
             continue
 
         timing = timing_change(p.a, p.b, tolerance)
@@ -313,26 +329,45 @@ def report(pairs: list[Pair], tolerance: int, show_all: bool, st: Style) -> dict
             if not timing and not text:
                 counts["identical"] += 1
                 if show_all:
-                    print(st.dim(f"  SAME     {sub_line(p.a[0])}"))
+                    out.append(st.dim(f"  SAME     {sub_line(p.a[0])}"))
                 continue
             counts["changed"] += 1
             a, b = p.a[0], p.b[0]
-            print(st.head(f"~ CHANGED  #{a.index} -> #{b.index}") + f"   {fmt_ms(a.start)} --> {fmt_ms(a.end)}")
+            out.append(
+                st.head(f"~ CHANGED  #{a.index} -> #{b.index}")
+                + st.text(f"   {fmt_ms(a.start)} --> {fmt_ms(a.end)}")
+            )
         else:
             counts[p.kind] += 1
             label = "SPLIT   " if p.kind == "split" else "MERGED  "
-            print(st.head(f"~ {label} {ids(p.a)} -> {ids(p.b)}"))
+            out.append(st.head(f"~ {label} {ids(p.a)} -> {ids(p.b)}"))
             for s in p.a:
-                print(st.dim(f"    old {sub_line(s)}"))
+                out.append(st.dim(f"    old {sub_line(s)}"))
             for s in p.b:
-                print(st.dim(f"    new {sub_line(s)}"))
+                out.append(st.dim(f"    new {sub_line(s)}"))
 
         if timing:
-            print(f"    timing: {timing}")
+            out.append(st.text(f"    timing: {timing}"))
         if text:
-            print(f"    text:   {text}")
+            out.append(st.text("    text:   ") + text)
 
-    return counts
+    return out, counts
+
+
+def compare_files(
+    old_path: str,
+    new_path: str,
+    tolerance: int = 40,
+    offset: int = 0,
+    show_all: bool = False,
+    mode: str = "plain",
+) -> tuple[SRT, SRT, list[str], dict[str, int]]:
+    """Load, align and render. Used by both the command line and the web page."""
+    old, new = SRT.load(old_path), SRT.load(new_path)
+    if offset:
+        new.shift(-offset)
+    lines, counts = render(align(old.subtitles, new.subtitles), tolerance, show_all, Style(mode))
+    return old, new, lines, counts
 
 
 # ---------------------------------------------------------------- main
@@ -353,20 +388,19 @@ def main() -> int:
     color = not args.no_color and sys.stdout.isatty()
     if color and os.name == "nt":
         os.system("")  # enables ANSI escape codes in the Windows console
+    mode = "ansi" if color else "plain"
 
-    old, new = SRT.load(args.old), SRT.load(args.new)
-    if args.offset:
-        new.shift(-args.offset)
+    old, new, lines, counts = compare_files(
+        args.old, args.new, args.tolerance, args.offset, args.all, mode
+    )
 
-    st = Style(color)
+    st = Style(mode)
     print(st.dim(f"old: {old.path} ({len(old.subtitles)} subtitles)"))
     print(st.dim(f"new: {new.path} ({len(new.subtitles)} subtitles)"))
     if args.offset:
         print(st.dim(f"new file shifted by {-args.offset:+d} ms before comparing"))
     print()
-
-    counts = report(align(old.subtitles, new.subtitles), args.tolerance, args.all, st)
-
+    print("\n".join(lines))
     print()
     print(", ".join(f"{v} {k}" for k, v in counts.items()))
     differences = sum(v for k, v in counts.items() if k != "identical")
