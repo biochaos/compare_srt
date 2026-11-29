@@ -40,7 +40,7 @@
   details { margin: 16px 0 0; color: var(--muted); }
   details summary { cursor: pointer; }
   .options { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 10px; align-items: center; }
-  .options input[type=number] {
+  .options input[type=number], .options select {
     width: 90px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px;
     background: var(--card); color: var(--fg); font: inherit;
   }
@@ -93,8 +93,20 @@
       <label>New file is shifted by
         <input type="number" id="offset" value="0" step="100"> ms</label>
       <label><input type="checkbox" id="show-all"> Also show unchanged subtitles</label>
+      <label>Older (non-UTF-8) files are in
+        <select id="encoding">
+          <option value="">detect automatically</option>
+          <option value="cp1255">Hebrew (windows-1255)</option>
+          <option value="cp1256">Arabic / Persian (windows-1256)</option>
+          <option value="cp1251">Cyrillic (windows-1251)</option>
+          <option value="cp1253">Greek (windows-1253)</option>
+          <option value="cp1252">Western European (windows-1252)</option>
+          <option value="cp1250">Central European (windows-1250)</option>
+          <option value="cp1254">Turkish (windows-1254)</option>
+        </select></label>
     </div>
-    <p class="hint">Use the shift option when the whole new file was re-timed by a fixed amount; otherwise every subtitle shows up as changed.</p>
+    <p class="hint">Use the shift option when the whole new file was re-timed by a fixed amount; otherwise every subtitle shows up as changed.
+      If an older file's text looks garbled, pick its language in the encoding menu.</p>
   </details>
 
   <div id="status">Loading…</div>
@@ -157,7 +169,7 @@
       setFile(which, e.dataTransfer.files[0]);
     });
   }
-  for (const id of ["tolerance", "offset", "show-all"]) $(id).addEventListener("change", compare);
+  for (const id of ["tolerance", "offset", "show-all", "encoding"]) $(id).addEventListener("change", compare);
 
   async function compare() {
     if (!files.old || !files.new) return;
@@ -175,12 +187,17 @@
       const tolerance = Math.max(0, Math.round(Number($("tolerance").value) || 0));
       const offset = Math.round(Number($("offset").value) || 0);
       const showAll = $("show-all").checked ? "True" : "False";
+      // A fixed option value, written as a Python string literal (or None).
+      const encoding = $("encoding").value ? JSON.stringify($("encoding").value) : "None";
 
       const result = JSON.parse(pyodide.runPython(`
 import json, compare_srt
 old, new, lines, counts = compare_srt.compare_files(
-    "/tmp/old.srt", "/tmp/new.srt", ${tolerance}, ${offset}, ${showAll}, "html")
-json.dumps({"old": len(old.subtitles), "new": len(new.subtitles), "lines": lines, "counts": counts})
+    "/tmp/old.srt", "/tmp/new.srt", ${tolerance}, ${offset}, ${showAll}, "html", ${encoding})
+json.dumps({
+    "old": len(old.subtitles), "new": len(new.subtitles), "lines": lines, "counts": counts,
+    "encodings": [compare_srt.encoding_name(old.encoding), compare_srt.encoding_name(new.encoding)],
+})
 `));
       render(result);
     } catch (e) {
@@ -188,7 +205,7 @@ json.dumps({"old": len(old.subtitles), "new": len(new.subtitles), "lines": lines
     }
   }
 
-  function render({ old, new: newCount, lines, counts }) {
+  function render({ old, new: newCount, lines, counts, encodings }) {
     if (old === 0 || newCount === 0) {
       status(`No subtitles found in the ${old === 0 ? "original" : "new"} file. Is it really an .srt file?`, true);
       $("summary").innerHTML = "";
@@ -196,8 +213,9 @@ json.dumps({"old": len(old.subtitles), "new": len(new.subtitles), "lines": lines
       return;
     }
     const differences = Object.entries(counts).filter(([k]) => k !== "identical").reduce((s, [, v]) => s + v, 0);
+    const enc = (e) => (e === "UTF-8" ? "" : `, ${e}`); // only worth mentioning when not UTF-8
     status(differences
-      ? `Original has ${old} subtitles, new has ${newCount}.`
+      ? `Original has ${old} subtitles${enc(encodings[0])}, new has ${newCount}${enc(encodings[1])}.`
       : `The files match: all ${old} subtitles are the same.`);
     $("summary").innerHTML = Object.entries(counts)
       .filter(([, v]) => v > 0)

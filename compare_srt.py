@@ -14,6 +14,8 @@ Options:
                      file that was re-synced by a constant amount
     --all            also print subtitles that are identical
     --no-color       plain-text markers instead of ANSI colors
+    --encoding CP    code page for files that aren't UTF-8 (e.g. cp1255 for
+                     Hebrew), instead of guessing it
 
 Exit code: 0 if the files match, 1 if there are differences.
 """
@@ -24,6 +26,7 @@ import html
 import os
 import re
 import sys
+import unicodedata
 from dataclasses import dataclass, field
 
 # ---------------------------------------------------------------- model
@@ -35,16 +38,26 @@ class Subtitle:
     start: int  # milliseconds
     end: int  # milliseconds
     text: str  # raw text, line breaks kept
+    direction: str = "ltr"  # "ltr" or "rtl", see SRT.load
 
 
 @dataclass
 class SRT:
     path: str
     subtitles: list[Subtitle] = field(default_factory=list)
+    encoding: str = "utf-8"
 
     @classmethod
-    def load(cls, path: str) -> "SRT":
-        return cls(path, parse_srt(read_text(path)))
+    def load(cls, path: str, legacy_encoding: str | None = None) -> "SRT":
+        with open(path, "rb") as f:
+            text, encoding = decode(f.read(), legacy_encoding)
+        srt = cls(path, parse_srt(text), encoding)
+        # Each subtitle goes by the majority of its own letters; subtitles with
+        # no letters or an exact tie follow the majority of the whole file.
+        file_direction = text_direction(" ".join(normalize(s.text) for s in srt.subtitles)) or "ltr"
+        for sub in srt.subtitles:
+            sub.direction = text_direction(normalize(sub.text)) or file_direction
+        return srt
 
     def shift(self, ms: int) -> None:
         for sub in self.subtitles:
@@ -69,15 +82,69 @@ TIME_RE = re.compile(
 TAG_RE = re.compile(r"<[^>]+>|\{[^}]*\}")  # <i>, </b>, {\an8}, ...
 
 
-def read_text(path: str) -> str:
-    for encoding in ("utf-8-sig", "cp1252"):
-        try:
-            with open(path, encoding=encoding) as f:
-                return f.read()
-        except UnicodeDecodeError:
+# Older subtitle files use a one-byte Windows code page instead of UTF-8.
+# Each value is a display name and the most common letters of the languages
+# that code page is used for, which guess_legacy_encoding() looks for.
+LEGACY_ENCODINGS = {
+    "cp1255": ("Hebrew", "יוהמלאתבנשרכעדקפ"),
+    "cp1256": ("Arabic / Persian", "اليمنوهربتعكدسفقىةک"),
+    "cp1251": ("Cyrillic", "оеаинтсрвлкмдпуяыьі"),
+    "cp1253": ("Greek", "αοιετσνηυρπκμλάέίόήώ"),
+    "cp1252": ("Western European", ""),
+    "cp1250": ("Central European", ""),
+    "cp1254": ("Turkish", ""),
+}
+
+
+def encoding_name(encoding: str) -> str:
+    if encoding in LEGACY_ENCODINGS:
+        return f"{LEGACY_ENCODINGS[encoding][0]} (windows-{encoding[2:]})"
+    return encoding.upper()
+
+
+def guess_legacy_encoding(data: bytes) -> str:
+    """Guess the code page of a file that isn't UTF-8.
+
+    Mostly-ASCII text with some accented letters is Western European. For
+    non-Latin scripts, every code page turns the bytes into *some* letters,
+    so pick the one whose result is made of its language's common letters.
+    """
+    high = sum(1 for b in data if b >= 0x80)
+    ascii_letters = sum(1 for b in data if 0x41 <= b <= 0x5A or 0x61 <= b <= 0x7A)
+    if high < 0.3 * (high + ascii_letters):
+        return "cp1252"
+
+    best, best_score = "cp1252", 0.0
+    for encoding, (_, common) in LEGACY_ENCODINGS.items():
+        if not common:
             continue
-    with open(path, encoding="latin-1") as f:  # never fails
-        return f.read()
+        try:
+            text = data.decode(encoding)
+        except UnicodeDecodeError:  # byte that's unused in this code page
+            continue
+        non_ascii = [c.lower() for c in text if ord(c) >= 0x80 and c.isalpha()]
+        if not non_ascii:
+            continue
+        score = sum(c in common for c in non_ascii) / len(non_ascii)
+        if score > best_score:
+            best, best_score = encoding, score
+    return best if best_score >= 0.4 else "cp1252"
+
+
+def decode(data: bytes, legacy_encoding: str | None = None) -> tuple[str, str]:
+    """Decode a subtitle file; return the text and the encoding used.
+
+    UTF-8 and UTF-16 are recognized reliably and always win. Anything else is
+    decoded with `legacy_encoding` if given, otherwise with a guess.
+    """
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16"), "utf-16"
+    try:
+        return data.decode("utf-8-sig"), "utf-8"
+    except UnicodeDecodeError:
+        pass
+    encoding = legacy_encoding or guess_legacy_encoding(data)
+    return data.decode(encoding, errors="replace"), encoding
 
 
 def to_ms(h: str, m: str, s: str, frac: str) -> int:
@@ -118,6 +185,27 @@ def parse_srt(content: str) -> list[Subtitle]:
 def normalize(text: str) -> str:
     """Strip formatting tags and collapse all whitespace (incl. line breaks)."""
     return " ".join(TAG_RE.sub("", text).split())
+
+
+def text_direction(text: str) -> str | None:
+    """Return "rtl" if most letters are right-to-left (Hebrew, Arabic, ...),
+    "ltr" if most are left-to-right, or None if there are no letters or it's a tie.
+
+    Counting all letters, rather than looking only at the first one, keeps a
+    Hebrew line that starts with a Latin word (or a tag like <i>) right-to-left.
+    """
+    rtl = ltr = 0
+    for ch in text:
+        bidi = unicodedata.bidirectional(ch)
+        if bidi in ("R", "AL"):
+            rtl += 1
+        elif bidi == "L":
+            ltr += 1
+    if rtl > ltr:
+        return "rtl"
+    if ltr > rtl:
+        return "ltr"
+    return None
 
 
 def span(group: list[Subtitle]) -> tuple[int, int]:
@@ -223,14 +311,16 @@ class Style:
     def text(self, s: str) -> str:
         return html.escape(s) if self.mode == "html" else s
 
-    def isolate(self, rendered: str) -> str:
-        """Mark already-rendered subtitle text as having its own direction.
+    def isolate(self, rendered: str, direction: str) -> str:
+        """Lay out already-rendered subtitle text in its file's direction.
 
         Subtitle text may be right-to-left (Hebrew, Arabic, ...) while the
-        report line around it is left-to-right; <bdi> lets the browser lay
-        out each part in its own direction, so punctuation lands correctly.
+        report line around it is left-to-right; <bdi> keeps the two apart,
+        so punctuation lands on the correct side.
         """
-        return f"<bdi>{rendered}</bdi>" if self.mode == "html" else rendered
+        if self.mode == "html":
+            return f'<bdi dir="{direction}">{rendered}</bdi>'
+        return rendered
 
     def _wrap(self, name: str, code: str, s: str, plain: str = "{}") -> str:
         if self.mode == "ansi":
@@ -261,7 +351,7 @@ class Style:
         return self._wrap("yellow", "33", s)
 
 
-def word_diff(old: str, new: str, st: Style) -> str:
+def word_diff(old: str, new: str, direction: str, st: Style) -> str:
     a, b = old.split(), new.split()
     parts = []
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
@@ -272,7 +362,7 @@ def word_diff(old: str, new: str, st: Style) -> str:
             parts.append(st.removed(" ".join(a[i1:i2])))
         if j2 > j1:
             parts.append(st.added(" ".join(b[j1:j2])))
-    return st.isolate(" ".join(parts))
+    return st.isolate(" ".join(parts), direction)
 
 
 def one_line(text: str) -> str:
@@ -282,7 +372,7 @@ def one_line(text: str) -> str:
 def sub_line(prefix: str, sub: Subtitle, st: Style, color) -> str:
     """One subtitle on one line: prefix, index, times, then its text."""
     meta = f"{prefix}#{sub.index:<5} {fmt_ms(sub.start)} --> {fmt_ms(sub.end)}  "
-    return color(meta) + st.isolate(color(one_line(sub.text)))
+    return color(meta) + st.isolate(color(one_line(sub.text)), sub.direction)
 
 
 def ids(group: list[Subtitle]) -> str:
@@ -295,7 +385,8 @@ def text_change(a: list[Subtitle], b: list[Subtitle], st: Style) -> str | None:
     raw_b = "\n".join(s.text for s in b)
     norm_a, norm_b = joined(a), joined(b)
     if norm_a != norm_b:
-        return word_diff(norm_a, norm_b, st)
+        direction = text_direction(norm_a + " " + norm_b) or b[0].direction
+        return word_diff(norm_a, norm_b, direction, st)
     if len(a) != len(b) or raw_a == raw_b:
         return None  # split/merge with same words, or truly identical
     if " ".join(raw_a.split()) == " ".join(raw_b.split()):
@@ -305,9 +396,9 @@ def text_change(a: list[Subtitle], b: list[Subtitle], st: Style) -> str | None:
     return (
         st.yellow(label)
         + st.dim("   ")
-        + st.isolate(st.dim(repr(one_line(raw_a))))
+        + st.isolate(st.dim(repr(one_line(raw_a))), a[0].direction)
         + st.dim(" -> ")
-        + st.isolate(st.dim(repr(one_line(raw_b))))
+        + st.isolate(st.dim(repr(one_line(raw_b))), b[0].direction)
     )
 
 
@@ -378,9 +469,11 @@ def compare_files(
     offset: int = 0,
     show_all: bool = False,
     mode: str = "plain",
+    legacy_encoding: str | None = None,
 ) -> tuple[SRT, SRT, list[str], dict[str, int]]:
     """Load, align and render. Used by both the command line and the web page."""
-    old, new = SRT.load(old_path), SRT.load(new_path)
+    old = SRT.load(old_path, legacy_encoding)
+    new = SRT.load(new_path, legacy_encoding)
     if offset:
         new.shift(-offset)
     lines, counts = render(align(old.subtitles, new.subtitles), tolerance, show_all, Style(mode))
@@ -400,6 +493,9 @@ def main() -> int:
                     help="the new file is shifted by MS ms; undo that before comparing")
     ap.add_argument("--all", action="store_true", help="also print identical subtitles")
     ap.add_argument("--no-color", action="store_true", help="use text markers instead of colors")
+    ap.add_argument("--encoding", choices=list(LEGACY_ENCODINGS), metavar="CODEPAGE",
+                    help="code page for files that aren't UTF-8, instead of guessing: "
+                    + ", ".join(f"{k} ({v[0]})" for k, v in LEGACY_ENCODINGS.items()))
     args = ap.parse_args()
 
     # Piped/redirected output on Windows defaults to cp1252, which can't
@@ -412,12 +508,12 @@ def main() -> int:
     mode = "ansi" if color else "plain"
 
     old, new, lines, counts = compare_files(
-        args.old, args.new, args.tolerance, args.offset, args.all, mode
+        args.old, args.new, args.tolerance, args.offset, args.all, mode, args.encoding
     )
 
     st = Style(mode)
-    print(st.dim(f"old: {old.path} ({len(old.subtitles)} subtitles)"))
-    print(st.dim(f"new: {new.path} ({len(new.subtitles)} subtitles)"))
+    for label, srt in (("old", old), ("new", new)):
+        print(st.dim(f"{label}: {srt.path} ({len(srt.subtitles)} subtitles, {encoding_name(srt.encoding)})"))
     if args.offset:
         print(st.dim(f"new file shifted by {-args.offset:+d} ms before comparing"))
     print()
