@@ -48,6 +48,22 @@
   .hint { font-size: 13px; }
   #status { margin: 20px 0 8px; color: var(--muted); min-height: 1.5em; }
   #status.error { color: var(--red); }
+  .note { color: var(--muted); font-size: 13px; margin: 0 0 14px; }
+  .info {
+    position: relative; display: inline-flex; align-items: center; justify-content: center;
+    width: 16px; height: 16px; margin-left: 4px; vertical-align: -3px; cursor: help;
+    border: 1.5px solid currentColor; border-radius: 50%;
+    font: italic 700 11px/1 Georgia, serif; user-select: none;
+  }
+  .info:hover, .info:focus { color: var(--accent); outline: none; }
+  .info .tip {
+    display: none; position: absolute; z-index: 10; top: calc(100% + 8px); right: -10px;
+    width: max-content; max-width: min(340px, 85vw); padding: 10px 12px;
+    background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 8px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .18);
+    font: 13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; text-align: left; cursor: auto;
+  }
+  .info:hover .tip, .info:focus .tip { display: block; }
   .summary { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
   .chip { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 2px 12px; font-size: 14px; }
   .chip b { font-variant-numeric: tabular-nums; }
@@ -108,12 +124,15 @@
     </div>
     <p class="hint">Use the shift option when the whole new file was re-timed by a fixed amount; otherwise every subtitle shows up as changed.
       If an older file's text looks garbled, pick its language in the encoding menu.</p>
-    <p class="hint">Text changes are highlighted word by word, using the spaces between words. Chinese, Japanese and Thai
-      don't put spaces between words, so there even a one-character change highlights the whole line as removed and
-      added. Timing changes and added, removed, split or merged subtitles are still found as usual.</p>
   </details>
 
   <div id="status">Loading…</div>
+  <p class="note">Support for languages written without spaces between words (Chinese, Japanese, Thai, …) is limited.
+    <span class="info" tabindex="0" role="button" aria-label="More about this" aria-describedby="cjk-tip">i<span
+      class="tip" id="cjk-tip" role="tooltip">Text changes are highlighted word by word, using the spaces between
+      words. These languages don't put spaces between words, so even a one-character change highlights the whole
+      line as removed and added. Timing changes and added, removed, split or merged subtitles are still found as
+      usual.</span></span></p>
   <div class="summary" id="summary"></div>
   <pre id="output"></pre>
 
