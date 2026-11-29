@@ -223,6 +223,15 @@ class Style:
     def text(self, s: str) -> str:
         return html.escape(s) if self.mode == "html" else s
 
+    def isolate(self, rendered: str) -> str:
+        """Mark already-rendered subtitle text as having its own direction.
+
+        Subtitle text may be right-to-left (Hebrew, Arabic, ...) while the
+        report line around it is left-to-right; <bdi> lets the browser lay
+        out each part in its own direction, so punctuation lands correctly.
+        """
+        return f"<bdi>{rendered}</bdi>" if self.mode == "html" else rendered
+
     def _wrap(self, name: str, code: str, s: str, plain: str = "{}") -> str:
         if self.mode == "ansi":
             return f"\033[{code}m{s}\033[0m"
@@ -263,15 +272,17 @@ def word_diff(old: str, new: str, st: Style) -> str:
             parts.append(st.removed(" ".join(a[i1:i2])))
         if j2 > j1:
             parts.append(st.added(" ".join(b[j1:j2])))
-    return " ".join(parts)
+    return st.isolate(" ".join(parts))
 
 
 def one_line(text: str) -> str:
     return text.replace("\n", " / ")
 
 
-def sub_line(sub: Subtitle) -> str:
-    return f"#{sub.index:<5} {fmt_ms(sub.start)} --> {fmt_ms(sub.end)}  {one_line(sub.text)}"
+def sub_line(prefix: str, sub: Subtitle, st: Style, color) -> str:
+    """One subtitle on one line: prefix, index, times, then its text."""
+    meta = f"{prefix}#{sub.index:<5} {fmt_ms(sub.start)} --> {fmt_ms(sub.end)}  "
+    return color(meta) + st.isolate(color(one_line(sub.text)))
 
 
 def ids(group: list[Subtitle]) -> str:
@@ -291,7 +302,13 @@ def text_change(a: list[Subtitle], b: list[Subtitle], st: Style) -> str | None:
         label = "line breaks / spacing only"
     else:
         label = "formatting tags only"
-    return st.yellow(label) + st.dim(f"   {one_line(raw_a)!r} -> {one_line(raw_b)!r}")
+    return (
+        st.yellow(label)
+        + st.dim("   ")
+        + st.isolate(st.dim(repr(one_line(raw_a))))
+        + st.dim(" -> ")
+        + st.isolate(st.dim(repr(one_line(raw_b))))
+    )
 
 
 def timing_change(a: list[Subtitle], b: list[Subtitle], tolerance: int) -> str | None:
@@ -315,11 +332,11 @@ def render(
     for p in pairs:
         if p.kind == "removed":
             counts["removed"] += 1
-            out.append(st.red(f"- REMOVED  {sub_line(p.a[0])}"))
+            out.append(sub_line("- REMOVED  ", p.a[0], st, st.red))
             continue
         if p.kind == "added":
             counts["added"] += 1
-            out.append(st.green(f"+ ADDED    {sub_line(p.b[0])}"))
+            out.append(sub_line("+ ADDED    ", p.b[0], st, st.green))
             continue
 
         timing = timing_change(p.a, p.b, tolerance)
@@ -329,7 +346,7 @@ def render(
             if not timing and not text:
                 counts["identical"] += 1
                 if show_all:
-                    out.append(st.dim(f"  SAME     {sub_line(p.a[0])}"))
+                    out.append(sub_line("  SAME     ", p.a[0], st, st.dim))
                 continue
             counts["changed"] += 1
             a, b = p.a[0], p.b[0]
@@ -342,9 +359,9 @@ def render(
             label = "SPLIT   " if p.kind == "split" else "MERGED  "
             out.append(st.head(f"~ {label} {ids(p.a)} -> {ids(p.b)}"))
             for s in p.a:
-                out.append(st.dim(f"    old {sub_line(s)}"))
+                out.append(sub_line("    old ", s, st, st.dim))
             for s in p.b:
-                out.append(st.dim(f"    new {sub_line(s)}"))
+                out.append(sub_line("    new ", s, st, st.dim))
 
         if timing:
             out.append(st.text(f"    timing: {timing}"))
@@ -384,6 +401,10 @@ def main() -> int:
     ap.add_argument("--all", action="store_true", help="also print identical subtitles")
     ap.add_argument("--no-color", action="store_true", help="use text markers instead of colors")
     args = ap.parse_args()
+
+    # Piped/redirected output on Windows defaults to cp1252, which can't
+    # encode Hebrew, Arabic, etc.
+    sys.stdout.reconfigure(encoding="utf-8")
 
     color = not args.no_color and sys.stdout.isatty()
     if color and os.name == "nt":
