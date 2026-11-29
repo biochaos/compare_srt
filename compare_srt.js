@@ -188,7 +188,7 @@ export function textDirection(text) {
 
 /**
  * Port of Python's difflib.SequenceMatcher (with autojunk=False and no junk),
- * so that text similarity and word diffs match py/compare_srt.py exactly.
+ * so that text similarity and word diffs match the Python version exactly.
  * `a` and `b` are arrays (of characters or words).
  */
 class SequenceMatcher {
