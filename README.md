@@ -22,6 +22,7 @@ Options:
 | `--offset MS` | the new file was re-timed by a fixed MS; undo that before comparing |
 | `--all` | also show subtitles that are identical |
 | `--no-color` | use `[-removed-]` / `{+added+}` markers instead of colors |
+| `--encoding CODEPAGE` | code page for files that aren't UTF-8, instead of guessing it: `cp1255` (Hebrew), `cp1256` (Arabic / Persian), `cp1251` (Cyrillic), `cp1253` (Greek), `cp1252` (Western European), `cp1250` (Central European), `cp1254` (Turkish) |
 
 The exit code is 0 if the files match and 1 if they differ.
 
@@ -29,4 +30,15 @@ The exit code is 0 if the files match and 1 if they differ.
 
 Subtitles are matched by timing and text, not by position, so one inserted or deleted subtitle doesn't make everything after it look different. Text is compared word by word; changes that only affect line breaks or formatting tags such as `<i>` are reported separately.
 
+Right-to-left subtitles (Hebrew, Arabic, Persian, ...) are displayed right-to-left on the web page; each subtitle's direction follows the majority of its letters.
+
+Files in UTF-8 or UTF-16 are always read correctly. For older files in a one-byte Windows code page, the code page is guessed (Hebrew, Arabic / Persian, Cyrillic, Greek, or Western European); if the text comes out garbled, choose it with `--encoding` or the menu on the web page. Central European and Turkish files are never detected automatically and need to be chosen by hand.
+
 `index.html` is the web page; it loads `compare_srt.py` and runs it unchanged.
+
+## Limitations
+
+- Text changes are highlighted word by word, using the spaces between words. Chinese, Japanese and Thai don't put spaces between words, so there even a one-character change highlights the whole line as removed and added. Timing changes and added, removed, split or merged subtitles are still found as usual.
+- A file re-timed by a fixed amount needs `--offset` (or the shift option on the web page); otherwise every subtitle shows up as changed. Gradual drift, as from a frame-rate conversion, isn't handled.
+- Merges and splits of more than three subtitles aren't detected.
+- In a terminal, right-to-left text may be shown in the wrong order; that depends on the terminal, not the script.

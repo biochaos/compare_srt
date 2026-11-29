@@ -40,8 +40,9 @@
   details { margin: 16px 0 0; color: var(--muted); }
   details summary { cursor: pointer; }
   .options { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 10px; align-items: center; }
+  .options input[type=number] { width: 90px; }
   .options input[type=number], .options select {
-    width: 90px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px;
+    padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px;
     background: var(--card); color: var(--fg); font: inherit;
   }
   .hint { font-size: 13px; }
@@ -107,6 +108,9 @@
     </div>
     <p class="hint">Use the shift option when the whole new file was re-timed by a fixed amount; otherwise every subtitle shows up as changed.
       If an older file's text looks garbled, pick its language in the encoding menu.</p>
+    <p class="hint">Text changes are highlighted word by word, using the spaces between words. Chinese, Japanese and Thai
+      don't put spaces between words, so there even a one-character change highlights the whole line as removed and
+      added. Timing changes and added, removed, split or merged subtitles are still found as usual.</p>
   </details>
 
   <div id="status">Loading…</div>
