@@ -138,14 +138,26 @@
 
   <footer>
     <span class="removed">red</span> = removed &nbsp;·&nbsp; <span class="added">green</span> = added
-    &nbsp;·&nbsp; Runs entirely in your browser.
+    &nbsp;·&nbsp; Runs entirely in your browser; your files are never sent anywhere.
+    &nbsp;·&nbsp; Visits are counted anonymously with <a href="https://www.goatcounter.com">GoatCounter</a>.
     &nbsp;·&nbsp; <a href="https://github.com/biochaos/compare_srt">Source code</a>
   </footer>
 </main>
 
+<!-- Anonymous visit counter: no cookies, nothing about the files is sent. -->
+<script data-goatcounter="https://biochaos.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+
 <script type="module">
   const $ = (id) => document.getElementById(id);
   const files = { old: null, new: null };
+  let countNextComparison = false; // set when a file is picked, so option changes don't count again
+
+  // Count "a comparison was run" as an event. Only the event name is sent.
+  function countComparison() {
+    if (!countNextComparison) return;
+    countNextComparison = false;
+    window.goatcounter?.count?.({ path: "comparison-run", title: "Comparison run", event: true });
+  }
   const status = (msg, isError = false) => {
     $("status").textContent = msg;
     $("status").classList.toggle("error", isError);
@@ -164,6 +176,7 @@
     const box = $("drop-" + which);
     box.classList.add("has-file");
     box.querySelector(".name").textContent = file.name;
+    countNextComparison = true;
     compare();
   }
 
@@ -203,6 +216,7 @@
         old: r.old.subtitles.length, new: r.new.subtitles.length, lines: r.lines, counts: r.counts,
         encodings: [lib.encodingName(r.old.encoding), lib.encodingName(r.new.encoding)],
       });
+      countComparison();
     } catch (e) {
       status("Something went wrong: " + e.message, true);
     }

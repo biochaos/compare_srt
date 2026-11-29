@@ -6,6 +6,8 @@ Compare two `.srt` subtitle files and highlight what changed: edited text, timin
 
 The web page runs everything locally in your browser. Your subtitle files are never uploaded anywhere.
 
+The page counts visits with [GoatCounter](https://www.goatcounter.com), which uses no cookies and doesn't track people. Besides page views, it counts an event each time two files are compared; only the event name is sent, never anything about the files.
+
 ## Command line
 
 Requires [Node.js](https://nodejs.org) 18 or newer, no other dependencies.
