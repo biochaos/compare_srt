@@ -13,7 +13,9 @@
  * Run with --help for the options. Exit code: 0 if the files match, 1 if
  * there are differences, 2 for usage errors.
  *
- * This is a port of py/compare_srt.py and gives identical output.
+ * This started as a port of py/compare_srt.py and gives the same results,
+ * except that changes to only formatting tags or line breaks are shown as a
+ * diff of the tags/line breaks instead of the before and after text.
  */
 
 // ---------------------------------------------------------------- decoding
@@ -413,25 +415,93 @@ function subLine(prefix, sub, st, color) {
 
 const ids = (group) => group.map((s) => `#${s.index}`).join("+");
 
-// Characters Python's repr() escapes (str.isprintable() is false), except space.
-const NON_PRINTABLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}]/u;
+// Raw subtitle text split into formatting tags, line breaks and words.
+const RAW_TOKEN = /<[^>]+>|\{[^}]*\}|\n|[^\s<{]+|[<{]/g;
+const IS_TAG = /^(?:<[^>]+>|\{[^}]*\})$/;
 
-/** Python's repr() of a string, so the output matches the Python version. */
-function pyRepr(s) {
-  const q = s.includes("'") && !s.includes('"') ? '"' : "'";
-  const hex = (n, w) => n.toString(16).padStart(w, "0");
-  let out = q;
-  for (const c of s) {
-    const cp = c.codePointAt(0);
-    if (c === q || c === "\\") out += "\\" + c;
-    else if (c === "\n") out += "\\n";
-    else if (c === "\r") out += "\\r";
-    else if (c === "\t") out += "\\t";
-    else if (c !== " " && NON_PRINTABLE.test(c))
-      out += cp < 0x100 ? "\\x" + hex(cp, 2) : cp < 0x10000 ? "\\u" + hex(cp, 4) : "\\U" + hex(cp, 8);
-    else out += c;
+/**
+ * Split raw text into tokens {text, space, tag}: `space` says whether the
+ * token was preceded by whitespace (so the text can be put back together),
+ * `tag` marks formatting tags. Line breaks become a "/" token.
+ */
+function rawTokens(raw) {
+  const tokens = [];
+  let last = 0;
+  let afterBreak = false;
+  for (const m of raw.matchAll(RAW_TOKEN)) {
+    const space = afterBreak || /\s/.test(raw.slice(last, m.index));
+    last = m.index + m[0].length;
+    afterBreak = m[0] === "\n";
+    const tag = IS_TAG.test(m[0]);
+    tokens.push({ text: afterBreak ? "/" : m[0], space: space || afterBreak, tag, word: !tag && !afterBreak });
   }
-  return out + q;
+  return tokens;
+}
+
+/**
+ * Pair up the tokens of two texts. When both have the same words (the usual
+ * case here), each word is pinned in place and only the tags and line breaks
+ * between words are diffed, so a moved line break shows as a moved "/"
+ * rather than as a moved word. Returns opcodes like SequenceMatcher's.
+ */
+function rawOpcodes(a, b) {
+  const wordsOf = (tokens) => tokens.filter((t) => t.word).map((t) => t.text);
+  if (JSON.stringify(wordsOf(a)) !== JSON.stringify(wordsOf(b))) {
+    return new SequenceMatcher(a.map((t) => t.text), b.map((t) => t.text)).opcodes(); // e.g. a tag inside a word
+  }
+  const ops = [];
+  let [i, j] = [0, 0];
+  while (i < a.length || j < b.length) {
+    // The run of tags/line breaks before the next word (or the end).
+    let [i2, j2] = [i, j];
+    while (i2 < a.length && !a[i2].word) i2++;
+    while (j2 < b.length && !b[j2].word) j2++;
+    const gap = new SequenceMatcher(a.slice(i, i2).map((t) => t.text), b.slice(j, j2).map((t) => t.text));
+    for (const [op, x1, x2, y1, y2] of gap.opcodes()) ops.push([op, i + x1, i + x2, j + y1, j + y2]);
+    if (i2 < a.length) ops.push(["equal", i2, i2 + 1, j2, j2 + 1]); // the word itself
+    [i, j] = [i2 + 1, j2 + 1];
+  }
+  return ops;
+}
+
+/**
+ * Diff two raw texts that differ only in formatting tags, line breaks or
+ * spacing, highlighting just the tags and line breaks that changed. Each tag
+ * is isolated as left-to-right, so "<i>" isn't reversed or mirrored inside
+ * right-to-left text.
+ */
+function rawDiff(rawA, rawB, direction, st) {
+  const [a, b] = [rawTokens(rawA), rawTokens(rawB)];
+  let out = "";
+  const emit = (tokens, style) => {
+    let buffer = "";
+    const flush = () => {
+      if (buffer) out += style(buffer);
+      buffer = "";
+    };
+    for (const tok of tokens) {
+      // The space before a highlighted run goes outside the highlight.
+      const space = (out || buffer) && tok.space ? " " : "";
+      if (tok.tag) {
+        flush();
+        out += st.text(space) + st.isolate(style(tok.text), "ltr");
+      } else if (!buffer) {
+        out += st.text(space);
+        buffer = tok.text;
+      } else {
+        buffer += space + tok.text;
+      }
+    }
+    flush();
+  };
+  for (const [op, i1, i2, j1, j2] of rawOpcodes(a, b)) {
+    if (op === "equal") emit(a.slice(i1, i2), (s) => st.text(s));
+    else {
+      emit(a.slice(i1, i2), st.removed);
+      emit(b.slice(j1, j2), st.added);
+    }
+  }
+  return st.isolate(out, direction);
 }
 
 /** Describe how the text differs, or null if it is identical. */
@@ -445,13 +515,7 @@ function textChange(a, b, st) {
   }
   if (a.length !== b.length || rawA === rawB) return null; // split/merge with same words, or truly identical
   const label = words(rawA).join(" ") === words(rawB).join(" ") ? "line breaks / spacing only" : "formatting tags only";
-  return (
-    st.yellow(label) +
-    st.dim("   ") +
-    st.isolate(st.dim(pyRepr(oneLine(rawA))), a[0].direction) +
-    st.dim(" -> ") +
-    st.isolate(st.dim(pyRepr(oneLine(rawB))), b[0].direction)
-  );
+  return st.yellow(label) + st.text("   ") + rawDiff(rawA, rawB, a[0].direction, st);
 }
 
 function timingChange(a, b, tolerance) {
