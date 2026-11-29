@@ -138,14 +138,12 @@
 
   <footer>
     <span class="removed">red</span> = removed &nbsp;·&nbsp; <span class="added">green</span> = added
-    &nbsp;·&nbsp; Runs entirely in your browser using <a href="https://pyodide.org">Pyodide</a>.
+    &nbsp;·&nbsp; Runs entirely in your browser.
     &nbsp;·&nbsp; <a href="https://github.com/biochaos/compare_srt">Source code</a>
   </footer>
 </main>
 
 <script type="module">
-  import { loadPyodide } from "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs";
-
   const $ = (id) => document.getElementById(id);
   const files = { old: null, new: null };
   const status = (msg, isError = false) => {
@@ -153,20 +151,8 @@
     $("status").classList.toggle("error", isError);
   };
 
-  // Start loading Python right away; the user can pick files meanwhile.
-  status("Loading the comparison engine (first visit takes a few seconds)…");
-  const ready = (async () => {
-    const [pyodide, code] = await Promise.all([
-      loadPyodide(),
-      fetch("compare_srt.py", { cache: "no-cache" }).then((r) => {
-        if (!r.ok) throw new Error("couldn't load compare_srt.py");
-        return r.text();
-      }),
-    ]);
-    pyodide.FS.writeFile("/home/pyodide/compare_srt.py", code);
-    pyodide.runPython("import sys; sys.path.insert(0, '/home/pyodide'); import compare_srt");
-    return pyodide;
-  })();
+  // Imported dynamically so that a failure can be shown instead of "Loading…" forever.
+  const ready = import("./compare_srt.js");
   ready.then(
     () => status(files.old && files.new ? "" : "Ready. Choose the two files to compare."),
     (e) => status("Couldn't load the comparison engine: " + e.message, true),
@@ -196,33 +182,27 @@
 
   async function compare() {
     if (!files.old || !files.new) return;
-    let pyodide;
+    let lib;
     try {
-      status("Comparing…");
-      pyodide = await ready;
+      lib = await ready;
     } catch {
       return; // load error is already shown
     }
     try {
-      // Hand Python the raw bytes, so it can detect the encoding itself.
-      pyodide.FS.writeFile("/tmp/old.srt", new Uint8Array(await files.old.arrayBuffer()));
-      pyodide.FS.writeFile("/tmp/new.srt", new Uint8Array(await files.new.arrayBuffer()));
-      const tolerance = Math.max(0, Math.round(Number($("tolerance").value) || 0));
-      const offset = Math.round(Number($("offset").value) || 0);
-      const showAll = $("show-all").checked ? "True" : "False";
-      // A fixed option value, written as a Python string literal (or None).
-      const encoding = $("encoding").value ? JSON.stringify($("encoding").value) : "None";
-
-      const result = JSON.parse(pyodide.runPython(`
-import json, compare_srt
-old, new, lines, counts = compare_srt.compare_files(
-    "/tmp/old.srt", "/tmp/new.srt", ${tolerance}, ${offset}, ${showAll}, "html", ${encoding})
-json.dumps({
-    "old": len(old.subtitles), "new": len(new.subtitles), "lines": lines, "counts": counts,
-    "encodings": [compare_srt.encoding_name(old.encoding), compare_srt.encoding_name(new.encoding)],
-})
-`));
-      render(result);
+      // Pass the raw bytes, so the encoding can be detected.
+      const [oldData, newData] = await Promise.all(
+        [files.old, files.new].map(async (f) => new Uint8Array(await f.arrayBuffer())));
+      const r = lib.compare(oldData, newData, {
+        tolerance: Math.max(0, Math.round(Number($("tolerance").value) || 0)),
+        offset: Math.round(Number($("offset").value) || 0),
+        showAll: $("show-all").checked,
+        mode: "html",
+        encoding: $("encoding").value || null,
+      });
+      render({
+        old: r.old.subtitles.length, new: r.new.subtitles.length, lines: r.lines, counts: r.counts,
+        encodings: [lib.encodingName(r.old.encoding), lib.encodingName(r.new.encoding)],
+      });
     } catch (e) {
       status("Something went wrong: " + e.message, true);
     }
@@ -244,7 +224,7 @@ json.dumps({
       .filter(([, v]) => v > 0)
       .map(([k, v]) => `<span class="chip"><b>${v}</b> ${k}</span>`)
       .join("");
-    // `lines` is HTML built by compare_srt.py, with all subtitle text escaped.
+    // `lines` is HTML built by compare_srt.js, with all subtitle text escaped.
     $("output").innerHTML = lines.join("\n");
   }
 </script>

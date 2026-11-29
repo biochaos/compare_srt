@@ -1,0 +1,9 @@
+{
+  "name": "compare_srt",
+  "version": "1.0.0",
+  "description": "Compare two .srt subtitle files and highlight the differences",
+  "private": true,
+  "type": "module",
+  "bin": { "compare-srt": "compare_srt.js" },
+  "engines": { "node": ">=18" }
+}

@@ -4,14 +4,14 @@ Compare two `.srt` subtitle files and highlight what changed: edited text, timin
 
 **Use it in your browser:** https://biochaos.github.io/compare_srt/
 
-The web page runs everything locally in your browser (Python via [Pyodide](https://pyodide.org)). Your subtitle files are never uploaded anywhere.
+The web page runs everything locally in your browser. Your subtitle files are never uploaded anywhere.
 
 ## Command line
 
-Requires Python 3.10+, no other dependencies.
+Requires [Node.js](https://nodejs.org) 18 or newer, no other dependencies.
 
 ```
-python compare_srt.py old.srt new.srt
+node compare_srt.js old.srt new.srt
 ```
 
 Options:
@@ -34,7 +34,11 @@ Right-to-left subtitles (Hebrew, Arabic, Persian, ...) are displayed right-to-le
 
 Files in UTF-8 or UTF-16 are always read correctly. For older files in a one-byte Windows code page, the code page is guessed (Hebrew, Arabic / Persian, Cyrillic, Greek, or Western European); if the text comes out garbled, choose it with `--encoding` or the menu on the web page. Central European and Turkish files are never detected automatically and need to be chosen by hand.
 
-`index.html` is the web page; it loads `compare_srt.py` and runs it unchanged.
+## Files
+
+- `compare_srt.js`: all the comparison logic. The web page uses it, and it's also the command-line tool.
+- `index.html`: the web page.
+- `py/compare_srt.py`: the original Python version (Python 3.10+, `python py/compare_srt.py old.srt new.srt`, same options). It gives the same results as the JavaScript version did when it was ported, but new features go into `compare_srt.js` only.
 
 ## Limitations
 
