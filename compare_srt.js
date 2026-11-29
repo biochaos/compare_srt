@@ -13,9 +13,7 @@
  * Run with --help for the options. Exit code: 0 if the files match, 1 if
  * there are differences, 2 for usage errors.
  *
- * This started as a port of py/compare_srt.py and gives the same results,
- * except that changes to only formatting tags or line breaks are shown as a
- * diff of the tags/line breaks instead of the before and after text.
+ * This started as a port of an earlier Python version.
  */
 
 // ---------------------------------------------------------------- decoding

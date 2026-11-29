@@ -38,7 +38,6 @@ Files in UTF-8 or UTF-16 are always read correctly. For older files in a one-byt
 
 - `compare_srt.js`: all the comparison logic. The web page uses it, and it's also the command-line tool.
 - `index.html`: the web page.
-- `py/compare_srt.py`: the original Python version (Python 3.10+, `python py/compare_srt.py old.srt new.srt`, same options). It gives the same results as the JavaScript version did when it was ported, but new features go into `compare_srt.js` only.
 
 ## Limitations
 
